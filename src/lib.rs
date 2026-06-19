@@ -3,11 +3,11 @@ Prometheus instrumentation for [actix-web](https://github.com/actix/actix-web).
 This middleware is inspired by and forked from [actix-web-prom](https://github.com/nlopes/actix-web-prom).
 By default three metrics are tracked (this assumes the namespace `actix_web_prometheus`):
   - `actix_web_prometheus_incoming_requests` (labels: endpoint, method, status): the total number
-   of HTTP requests handled by the actix HttpServer.
+    of HTTP requests handled by the actix HttpServer.
   - `actix_web_prometheus_response_code` (labels: endpoint, method, statuscode, type): Response codes
-   of all HTTP requests handled by the actix HttpServer.
+    of all HTTP requests handled by the actix HttpServer.
   - `actix_web_prometheus_response_time` (labels: endpoint, method, status): Total the request duration
-   of all HTTP requests handled by the actix HttpServer.
+    of all HTTP requests handled by the actix HttpServer.
 # Usage
 First add `actix-web-prom` to your `Cargo.toml`:
 ```toml
@@ -19,7 +19,7 @@ You then instantiate the prometheus middleware and pass it to `.wrap()`:
 use std::collections::HashMap;
 use actix_web::{web, App, HttpResponse, HttpServer};
 use actix_web_prometheus::{PrometheusMetrics, PrometheusMetricsBuilder};
-fn health() -> HttpResponse {
+async fn health() -> HttpResponse {
     HttpResponse::Ok().finish()
 }
 #[actix_web::main]
@@ -47,8 +47,8 @@ async fn main() -> std::io::Result<()> {
 Using the above as an example, a few things are worth mentioning:
  - `api` is the metrics namespace
  - `/metrics` will be auto exposed (GET requests only) with Content-Type header `content-type: text/plain; version=0.0.4; charset=utf-8`
- - `Some(labels)` is used to add fixed labels to the metrics; `None` can be passed instead
-  if no additional labels are necessary.
+ - `Some(labels)` is used to add fixed labels to the metrics; `None` can be passed instead if no additional labels are necessary.
+
 A call to the /metrics endpoint will expose your metrics:
 ```shell
 $ curl http://localhost:8080/metrics
@@ -110,7 +110,7 @@ responder.
 use actix_web::{web, App, HttpResponse, HttpServer};
 use actix_web_prometheus::{PrometheusMetrics, PrometheusMetricsBuilder};
 use prometheus::{opts, IntCounterVec};
-fn health(counter: web::Data<IntCounterVec>) -> HttpResponse {
+async fn health(counter: web::Data<IntCounterVec>) -> HttpResponse {
     counter.with_label_values(&["endpoint", "method", "status"]).inc();
     HttpResponse::Ok().finish()
 }
@@ -146,12 +146,12 @@ pub mod error;
 pub use error::Error;
 
 use actix_web::{
-    dev::{Service, ServiceRequest, ServiceResponse, Transform},
-    http::{header::CONTENT_TYPE, Method, StatusCode},
-    web::Bytes,
     Error as ActixError,
+    dev::{Service, ServiceRequest, ServiceResponse, Transform},
+    http::{Method, StatusCode, header::CONTENT_TYPE},
+    web::Bytes,
 };
-use futures_lite::future::{ready, Ready};
+use futures_lite::future::{Ready, ready};
 use futures_lite::ready;
 use prometheus::{HistogramOpts, HistogramVec, IntCounterVec, Opts, Registry};
 use std::error::Error as StdError;
@@ -250,9 +250,7 @@ impl PrometheusMetricsBuilder {
         Ok(PrometheusMetrics {
             clock: quanta::Clock::new(),
             registry,
-            namespace: self.namespace,
             endpoint: self.endpoint,
-            const_labels: self.const_labels,
             incoming_requests,
             response_time,
             response_codes,
@@ -263,9 +261,7 @@ impl PrometheusMetricsBuilder {
 #[derive(Clone, Debug)]
 pub struct PrometheusMetrics {
     pub registry: Registry,
-    pub(crate) namespace: String,
     pub(crate) endpoint: Option<String>,
-    pub(crate) const_labels: HashMap<String, String>,
     pub(crate) clock: quanta::Clock,
     pub(crate) incoming_requests: IntCounterVec,
     pub(crate) response_time: HistogramVec,
@@ -295,8 +291,11 @@ impl PrometheusMetrics {
     }
 
     fn matches(&self, path: &str, method: &Method) -> bool {
-        if self.endpoint.is_some() {
-            self.endpoint.as_ref().unwrap() == path && method == Method::GET
+        if let Some(endpoint) = &self.endpoint
+            && endpoint == path
+            && method == Method::GET
+        {
+            true
         } else {
             false
         }
@@ -414,7 +413,7 @@ where
         let path = req.path().to_string();
         let inner = this.inner.clone();
 
-        Poll::Ready(Ok(res.map_body(move |mut head, body| {
+        Poll::Ready(Ok(res.map_body(move |head, body| {
             // We short circuit the response status and body to serve the endpoint
             // automagically. This way the user does not need to set the middleware *AND*
             // an endpoint to serve middleware results. The user is only required to set
